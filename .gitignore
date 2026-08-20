@@ -1,0 +1,16 @@
+# Datasets are downloaded manually and never committed.
+data/*
+!data/README.md
+
+results/
+figures/*
+!figures/synthetic/
+
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+.pytest_cache/
+.ipynb_checkpoints/
+.DS_Store
