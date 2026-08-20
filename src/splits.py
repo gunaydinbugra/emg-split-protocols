@@ -92,14 +92,26 @@ def random_split(
 
 
 def time_blocked_split(
-    table: pd.DataFrame, test_frac: float = 0.15, n_folds: int = 5
+    table: pd.DataFrame, n_folds: int = 5, test_frac: float | None = None
 ) -> list[Split]:
     """Hold out a contiguous time block from *within each recording*.
 
-    Fold k holds out the k-th contiguous chunk of every recording, so across
-    folds every part of every recording is tested once. Windows are already
-    non-overlapping across the boundary because `build_window_table` never
-    emits a window that straddles two blocks — see `window_start`/`window_end`.
+    With the default `test_frac` (None), fold k's test block is the k-th of
+    `n_folds` contiguous chunks that exactly tile every recording end to end
+    — across all folds, every window is held out in exactly one fold (see
+    `test_time_blocked_folds_tile_every_window_exactly_once`). Boundaries are
+    computed once per recording via `linspace` rather than accumulated
+    per-fold, so rounding can't drift and leave a gap or overlap between
+    consecutive folds.
+
+    Pass an explicit `test_frac` to hold out a differently-sized block per
+    fold instead (e.g. small blocks across many folds) — that mode does not
+    guarantee gap-free or overlap-free coverage across folds, since the block
+    size is then decoupled from `n_folds`.
+
+    Windows are already non-overlapping across the boundary because
+    `build_window_table` never emits a window that straddles two blocks — see
+    `window_start`/`window_end`.
     """
     splits = []
     for fold in range(n_folds):
@@ -107,16 +119,25 @@ def time_blocked_split(
         for _, group in table.groupby("recording_id", sort=False):
             order = group.sort_values("window_start").index.to_numpy()
             n = len(order)
-            n_test = max(1, int(round(n * test_frac)))
-            start = min(int(round(fold * n * test_frac)), n - n_test)
-            test_mask[order[start : start + n_test]] = True
+            if test_frac is None:
+                bounds = np.round(np.linspace(0, n, n_folds + 1)).astype(int)
+                start, end = bounds[fold], bounds[fold + 1]
+            else:
+                n_test = max(1, int(round(n * test_frac)))
+                start = min(int(round(fold * n * test_frac)), n - n_test)
+                end = start + n_test
+            test_mask[order[start:end]] = True
         splits.append(
             Split(
                 train_idx=_as_idx(~test_mask),
                 test_idx=_as_idx(test_mask),
                 protocol="time_blocked",
                 fold=fold,
-                note=f"contiguous {test_frac:.0%} block per recording, offset {fold}",
+                note=(
+                    f"contiguous block {fold + 1}/{n_folds} per recording (exact tiling)"
+                    if test_frac is None
+                    else f"contiguous {test_frac:.0%} block per recording, offset {fold}"
+                ),
             )
         )
     return splits

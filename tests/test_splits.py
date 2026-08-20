@@ -74,12 +74,25 @@ def test_time_blocked_shares_recordings_but_not_windows(table):
 
 
 def test_time_blocked_test_window_is_contiguous_per_recording(table):
-    split = time_blocked_split(table, n_folds=1)[0]
+    # n_folds=1 with the default (tiling) test_frac would hold out 100% of
+    # every recording as "test", leaving no train partition — use the
+    # explicit-fraction mode here, since contiguity is what's under test.
+    split = time_blocked_split(table, n_folds=1, test_frac=0.15)[0]
     test = table.iloc[split.test_idx]
     for _, group in test.groupby("recording_id"):
         starts = np.sort(group["window_start"].to_numpy())
         gaps = np.diff(starts)
         assert len(set(gaps.tolist())) <= 1, "held-out block is not contiguous"
+
+
+def test_time_blocked_folds_tile_every_window_exactly_once(table):
+    n_folds = 4
+    splits = time_blocked_split(table, n_folds=n_folds)
+    assert len(splits) == n_folds
+    counts = np.zeros(len(table), dtype=int)
+    for split in splits:
+        counts[split.test_idx] += 1
+    assert set(counts.tolist()) == {1}, "every window must be held out in exactly one fold"
 
 
 def test_every_fold_covers_all_gestures(table):
