@@ -75,9 +75,23 @@ python scripts/run_experiment.py --dataset mendeley_semg --root data/mendeley
 ```
 
 > The loaders in `src/data/public.py` are written against each dataset's
-> published description, **not** against a verified copy. Archive layouts drift.
-> `inspect_data.py` prints the tree and a file preview so the filename patterns
-> can be corrected in one place.
+> published description. FORS-EMG's has been verified against a downloaded
+> copy (2026-08-20) and corrected — subject/orientation live in directory
+> names, not the filename. Mendeley's is not yet verified. `inspect_data.py`
+> prints the tree and a file preview so the filename patterns can be checked.
+
+**FORS-EMG orientation labels.** The archive's three orientation folders are
+`pronation`, `supination`, and `rest`. arXiv:2409.07484's own abstract uses
+that same word — "twelve hand gestures in three forearm orientations —
+supination, rest, and pronation" — so `rest` is almost certainly the
+anatomical-neutral middle position in the standard supination/neutral/
+pronation forearm-rotation triad used elsewhere in the EMG literature (e.g.
+Kohn, Smart & Jakobi, "Voluntary activation and twitch potentiation of the
+elbow flexors across supinated, neutral, and pronated forearm orientations,"
+*Physiological Reports* 6(1), 2018). The
+loader keeps the archive's own label (`rest`) rather than relabelling it —
+that interpretation belongs here, in a place a reader can check, not silently
+inside the parsing code.
 
 ## Method
 

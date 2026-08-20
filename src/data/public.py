@@ -32,16 +32,19 @@ FORS_FS = 985.0
 # Verified against a downloaded copy of the archive (2026-08-20): subject and
 # orientation are NOT in the filename, they are directory components —
 # <root>/.../Subject<N>/<orientation>/<gesture>-<trial>.mat. The orientation
-# folder is one of pronation/supination/rest, with "rest" being the archive's
-# name for what the paper and this repo call "neutral", and casing varies
-# from one subject folder to the next (e.g. "pronation" vs "Pronation").
+# folder is one of pronation/supination/rest, and casing varies from one
+# subject folder to the next (e.g. "pronation" vs "Pronation").
+#
+# "rest" is kept verbatim here rather than relabelled to "neutral" — even
+# though arXiv:2409.07484's own abstract also calls it "rest" ("supination,
+# rest, and pronation"), and that is almost certainly the anatomical-neutral
+# middle position in the standard supination/neutral/pronation forearm-
+# rotation triad (see README's Real datasets section for the citation).
+# Renaming a source label inside the loader is a silent transformation that's
+# hard to audit later; the interpretation belongs in documentation, not in a
+# dict a future reader won't think to double-check.
 _FORS_SUBJECT_DIR_PAT = re.compile(r"subject\s*(\d+)", re.IGNORECASE)
-_FORS_ORIENTATION_ALIASES = {
-    "pronation": "pronation",
-    "supination": "supination",
-    "rest": "neutral",
-    "neutral": "neutral",
-}
+_FORS_ORIENTATIONS = {"pronation", "supination", "rest"}
 _FORS_STEM_PAT = re.compile(r"^(?P<gesture>.+)-(?P<trial>\d+)$")
 
 
@@ -52,7 +55,8 @@ def _parse_fors_path(path: Path) -> tuple[str, str, str, int] | None:
     directories with a gesture-trial.mat filename — e.g. the supplementary
     files under "Database Info" fail this and are correctly skipped.
     """
-    orientation = _FORS_ORIENTATION_ALIASES.get(path.parent.name.strip().lower())
+    orientation_raw = path.parent.name.strip().lower()
+    orientation = orientation_raw if orientation_raw in _FORS_ORIENTATIONS else None
     sub_m = _FORS_SUBJECT_DIR_PAT.search(path.parent.parent.name) if path.parent.parent else None
     stem_m = _FORS_STEM_PAT.match(path.stem)
     if not orientation or not sub_m or not stem_m:
@@ -94,15 +98,17 @@ def _read_signal_file(path: Path) -> np.ndarray | None:
 
 def load_fors_emg(
     root: str | Path,
-    orientation: str | None = "neutral",
+    orientation: str | None = "rest",
     max_subjects: int | None = None,
 ) -> list[Recording]:
     """Load FORS-EMG from a directory of per-recording files.
 
     Args:
-        orientation: Keep only this forearm orientation, or None for all.
-            Mixing orientations changes the question being asked, so the
-            default restricts to one.
+        orientation: Keep only this forearm orientation ("pronation",
+            "supination", or "rest" — the archive's own label, believed to be
+            the anatomical-neutral middle position; see the module-level
+            comment above), or None for all. Mixing orientations changes the
+            question being asked, so the default restricts to one.
         max_subjects: Cap subject count for a fast first run.
     """
     root = Path(root)
@@ -112,9 +118,7 @@ def load_fors_emg(
     if not files:
         raise FileNotFoundError(f"no .mat/.csv/.txt files under {root}")
 
-    want_orientation = None
-    if orientation:
-        want_orientation = _FORS_ORIENTATION_ALIASES.get(orientation.strip().lower(), orientation.strip().lower())
+    want_orientation = orientation.strip().lower() if orientation else None
 
     recordings: list[Recording] = []
     unparsed: list[str] = []

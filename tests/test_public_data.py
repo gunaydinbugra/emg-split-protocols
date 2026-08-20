@@ -31,9 +31,11 @@ def test_parses_multi_word_gesture_name():
     assert _parse_fors_path(path) == ("S07", "supination", "wrist_flexion", 4)
 
 
-def test_rest_folder_maps_to_neutral_orientation():
+def test_rest_folder_label_is_kept_verbatim():
+    # Not relabelled to "neutral" -- see the module-level comment in
+    # src/data/public.py for why the raw archive label is preserved.
     path = Path("data/fors-emg/FORS-EMG/Subject19/rest/Peace-5.mat")
-    assert _parse_fors_path(path) == ("S19", "neutral", "peace", 5)
+    assert _parse_fors_path(path) == ("S19", "rest", "peace", 5)
 
 
 def test_orientation_folder_is_case_insensitive():
@@ -73,6 +75,6 @@ def test_load_fors_emg_matches_published_counts():
     assert len(subjects) == 19
     assert len(gestures) == 12
     assert trials == {1, 2, 3, 4, 5}
-    assert orientations == {"neutral", "pronation", "supination"}
+    assert orientations == {"rest", "pronation", "supination"}
     assert channels == {8}
     assert len(recordings) == 19 * 12 * 5 * 3, describe(recordings)
