@@ -71,6 +71,41 @@ def ladder(summary: pd.DataFrame, out: Path, title: str) -> None:
     plt.close(fig)
 
 
+def time_blocked_per_fold(folds: pd.DataFrame, out: Path, title: str) -> None:
+    """Per-fold time_blocked accuracy, one line per model.
+
+    The ladder figure's mean+std bar for time_blocked can hide large
+    fold-to-fold swings (e.g. the earliest block of every recording scoring
+    far below the rest) -- this plots every fold so that structure is visible
+    directly instead of being averaged away.
+    """
+    tb = folds[folds["protocol"] == "time_blocked"].sort_values(["model", "fold"])
+    if tb.empty:
+        return
+    fig, ax = plt.subplots(figsize=(7, 4))
+    for model in sorted(tb["model"].unique()):
+        sub = tb[tb["model"] == model]
+        ax.plot(sub["fold"], sub["accuracy"], marker="o", label=model.upper())
+    ax.set_xlabel("Fold (k-th contiguous block of each recording, in order)")
+    ax.set_ylabel("Accuracy")
+    ax.set_ylim(0, 1.02)
+    n_folds = tb["fold"].nunique()
+    ax.set_xticks(sorted(tb["fold"].unique()))
+    ax.set_title(title, fontsize=10, loc="left")
+    ax.grid(axis="y", alpha=0.25)
+    ax.set_axisbelow(True)
+    ax.legend(frameon=False)
+    fig.text(
+        0.01, -0.06,
+        f"Each fold holds out a different 1/{n_folds} block of every recording -- "
+        "the mean hides this if folds disagree.",
+        fontsize=8.5, color="0.35",
+    )
+    fig.tight_layout()
+    fig.savefig(out, dpi=170, bbox_inches="tight")
+    plt.close(fig)
+
+
 def autocorr(ac: pd.DataFrame, out: Path) -> None:
     fig, ax = plt.subplots(figsize=(7, 3.6))
     ax.hist(ac["lag1"].dropna(), bins=40, color="#3b6ea5", edgecolor="white")
@@ -103,6 +138,13 @@ def main() -> None:
     summary = pd.read_csv(args.results / "summary.csv")
     ladder(summary, out / "protocol_ladder.png",
            f"What each accuracy figure actually answers — {args.results.name}")
+
+    folds_path = args.results / "folds.csv"
+    if folds_path.exists():
+        time_blocked_per_fold(
+            pd.read_csv(folds_path), out / "time_blocked_per_fold.png",
+            f"time_blocked accuracy per fold — {args.results.name}",
+        )
 
     ac_path = args.results / "autocorrelation.csv"
     if ac_path.exists():

@@ -23,6 +23,7 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src.data import describe, load_synthetic  # noqa: E402
+from src.data.base import Recording  # noqa: E402
 from src.data.public import LOADERS  # noqa: E402
 from src.evaluate import MODELS, permutation_null, run_fold, summarise  # noqa: E402
 from src.features import build_window_table, lag_one_autocorrelation  # noqa: E402
@@ -45,8 +46,35 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--permutations", type=int, default=0,
                    help="Permutation-null draws per protocol (0 to skip; 200 is a "
                         "reasonable check, and it is slow)")
+    p.add_argument("--drop-onset", type=float, default=0.0,
+                   help="Discard this leading fraction of every recording before "
+                        "windowing, applied identically to every class (0 to skip, "
+                        "the default). For checking whether a fold's difficulty "
+                        "is an acquisition-onset artefact — not a knob to tune "
+                        "until an effect appears.")
     p.add_argument("--out", type=Path, default=Path("results"))
     return p.parse_args()
+
+
+def drop_onset(recordings: list[Recording], frac: float) -> list[Recording]:
+    if not frac:
+        return recordings
+    if not 0.0 < frac < 1.0:
+        raise SystemExit(f"--drop-onset must be in (0, 1), got {frac}")
+    out = []
+    for rec in recordings:
+        cut = int(round(frac * rec.n_samples))
+        out.append(
+            Recording(
+                signal=rec.signal[cut:],
+                subject=rec.subject,
+                gesture=rec.gesture,
+                trial=rec.trial,
+                fs=rec.fs,
+                meta=rec.meta,
+            )
+        )
+    return out
 
 
 def load(args: argparse.Namespace):
@@ -63,6 +91,10 @@ def main() -> None:
 
     recordings = load(args)
     print(f"[data] {describe(recordings)}")
+    if args.drop_onset:
+        recordings = drop_onset(recordings, args.drop_onset)
+        print(f"[data] dropped leading {args.drop_onset:.0%} of every recording "
+              f"({describe(recordings)})")
     n_channels = recordings[0].n_channels
 
     ac = lag_one_autocorrelation(recordings)
@@ -111,6 +143,13 @@ def main() -> None:
     ac.to_csv(out / "autocorrelation.csv", index=False)
     if not perm.empty:
         perm.to_csv(out / "permutation.csv", index=False)
+
+    tb_folds = results[results["protocol"] == "time_blocked"].sort_values(["model", "fold"])
+    if not tb_folds.empty:
+        tb_folds[["protocol", "model", "fold", "accuracy", "macro_f1"]].to_csv(
+            out / "time_blocked_folds.csv", index=False
+        )
+
     (out / "run.json").write_text(json.dumps(
         {"args": {k: str(v) for k, v in vars(args).items()},
          "skipped": skipped,
@@ -118,6 +157,12 @@ def main() -> None:
          "seconds": round(time.time() - t0, 1)}, indent=2))
 
     print("\n" + summary.to_string(index=False))
+    if not tb_folds.empty:
+        # A mean-and-std pair hides fold-to-fold structure a reader should
+        # see directly: e.g. the earliest block behaving very differently
+        # from later ones. Print every fold's number, not just the summary.
+        print("\ntime_blocked, per fold (mean/std above can hide this):")
+        print(tb_folds[["model", "fold", "accuracy", "macro_f1"]].to_string(index=False))
     print(f"\n[done] {time.time() - t0:.1f}s -> {out}")
 
 
