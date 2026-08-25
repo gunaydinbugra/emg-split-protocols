@@ -34,7 +34,7 @@ def make_model(name: str, seed: int = 42) -> Pipeline:
             alpha=1e-4,
             batch_size=256,
             learning_rate_init=1e-3,
-            max_iter=300,
+            max_iter=1000,
             early_stopping=False,
             random_state=seed,
         )
