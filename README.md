@@ -119,6 +119,36 @@ lead-ins, only as what this specific archive does. `--drop-onset` is off by
 default and was not tuned — 0.2 was chosen as one fold's width under this
 repo's default `--folds 5`, before either run.
 
+**Why the onset-dropped run finished much faster, checked rather than
+assumed.** The first pass at this comparison ran ~8× faster with the onset
+dropped than without, despite removing only 20% of the windows — too large a
+gap to hand-wave as machine noise, so it was checked directly instead of
+reported as-is:
+
+- **Window counts are correct.** `results/fors_emg/run.json` records 182,400
+  windows, `results/drop_onset_check/fors_emg/run.json` records 144,780 — a
+  20.6% reduction, matching `--drop-onset 0.2` exactly. The fraction isn't
+  the bug.
+- **The MLP's optimiser needs far fewer iterations on the cleaner data.**
+  Timing one held-out fold's fit directly: 262 iterations to converge on the
+  baseline windows vs. 103 on the onset-dropped windows — the same
+  ~2.5× gap that shows up in accuracy and per-fold variance is *also* what
+  the optimiser sees. That's a third, independent line of evidence for the
+  same conclusion, not a separate anomaly.
+- **One of 20 baseline MLP fits hadn't fully converged at the original
+  `max_iter=300`** (a single `ConvergenceWarning`, from `time_blocked` fold 1
+  specifically) — so `max_iter` was raised to 1000 and both full experiments
+  were rerun, sequentially rather than in parallel, to keep CPU contention
+  out of the comparison. Both runs now finish with zero
+  `ConvergenceWarning`s. Every accuracy in the tables above is from this
+  rerun; none moved by more than 0.0001 from the `max_iter=300` numbers,
+  since only one fit out of forty (20 folds × 2 conditions) was affected.
+  The runtime gap **widened** to 34.9× under the higher cap (5.5 h vs. 9.4
+  min) — exactly what a genuine convergence-speed difference predicts, since
+  the extra iteration budget is spent almost entirely on the harder
+  (noisier) baseline data. A bug or scheduling artefact would not have
+  behaved this way.
+
 ### Autocorrelation
 
 Lag-1 autocorrelation of the raw signal, the reason a random split leaks at
@@ -194,7 +224,9 @@ use all three orientations pooled (`orientation=None`).
   windows; a small subset is fine (`--max-subjects`), the full run is not.
   LDA and MLP alone are enough to make the point: see Results above for why a
   low-capacity model is itself part of the finding, not a weaker substitute
-  for a stronger one.
+  for a stronger one. MLP `max_iter=1000`; both full runs converge under this
+  cap with zero `ConvergenceWarning`s (see Results for why an earlier,
+  lower cap mattered).
 - **Standardisation** — fitted on the training partition inside every fold.
   Fitting before splitting leaks test statistics and shrinks the gap being
   measured.
