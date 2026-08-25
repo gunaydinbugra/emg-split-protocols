@@ -2,7 +2,6 @@
 
     python scripts/run_experiment.py --dataset synthetic
     python scripts/run_experiment.py --dataset fors_emg --root data/fors-emg
-    python scripts/run_experiment.py --dataset mendeley_semg --root data/mendeley
 
 Writes results/<dataset>/{folds,summary,autocorrelation,permutation}.csv and
 prints the summary table. Protocols the dataset cannot support (for example

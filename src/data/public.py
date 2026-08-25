@@ -1,13 +1,11 @@
-"""Loaders for the two public datasets used in this study.
+"""Loader for the public dataset used in this study.
 
-STATUS: these loaders are written against each dataset's published description
-and file naming, but have NOT been verified against a downloaded copy. Archive
-layouts drift. Run `python -m scripts.inspect_data <dir>` first: it prints the
-directory tree and a preview of one file so the parsing rules below can be
-corrected in one place if they are wrong.
+FORS-EMG has been verified against a downloaded copy (2026-08-20). Run
+`python -m scripts.inspect_data <dir>` first on any new archive to print the
+directory tree and a file preview before trusting the parsing rules below.
 
-Both datasets are downloaded manually — see data/README.md. Nothing here
-fetches anything over the network.
+Downloaded manually — see data/README.md. Nothing here fetches anything over
+the network.
 """
 
 from __future__ import annotations
@@ -149,70 +147,7 @@ def load_fors_emg(
     if not recordings:
         raise ValueError(
             "FORS-EMG loader parsed no recordings. Run scripts/inspect_data.py and "
-            "adjust _FORS_PAT to the actual filenames."
-        )
-    if max_subjects:
-        keep = sorted({r.subject for r in recordings})[:max_subjects]
-        recordings = [r for r in recordings if r.subject in keep]
-    return recordings
-
-
-# --------------------------------------------------------------------------
-# Ozdemir et al. (2022), Data in Brief — 4 channels, 40 subjects,
-# 10 gestures, 5 cycles, 2 kHz. https://data.mendeley.com/datasets/ckwc76xr2z/2
-# --------------------------------------------------------------------------
-
-MENDELEY_FS = 2000.0
-
-
-def load_mendeley_semg(
-    root: str | Path, max_subjects: int | None = None
-) -> list[Recording]:
-    """Load the 4-channel 40-subject Mendeley hand-gesture dataset.
-
-    The published structure is one file per (subject, gesture) containing all
-    five cycles concatenated. Where a cycle index is not encoded in the file,
-    the recording is split into five equal contiguous segments and each is
-    treated as a trial — an approximation, flagged in `meta`, and the reason
-    `configs/mendeley.yaml` marks trial_holdout as approximate for this set.
-    """
-    root = Path(root)
-    files = sorted(p for p in root.rglob("*") if p.suffix.lower() in (".mat", ".csv", ".txt"))
-    if not files:
-        raise FileNotFoundError(f"no data files under {root}")
-
-    recordings: list[Recording] = []
-    for path in files:
-        stem = path.stem.lower()
-        sub = re.search(r"(?:s|sub|subject)[_-]?(\d+)", stem)
-        ges = re.search(r"(?:g|gesture|pos)[_-]?(\d+)", stem)
-        if not sub:
-            continue
-        sig = _read_signal_file(path)
-        if sig is None or sig.shape[0] < 500:
-            continue
-        gesture = f"G{int(ges.group(1)):02d}" if ges else stem
-        n_cycles = 5
-        seg = sig.shape[0] // n_cycles
-        for t in range(n_cycles):
-            chunk = sig[t * seg : (t + 1) * seg]
-            if chunk.shape[0] < 100:
-                continue
-            recordings.append(
-                Recording(
-                    signal=chunk,
-                    subject=f"S{int(sub.group(1)):02d}",
-                    gesture=gesture,
-                    trial=t,
-                    fs=MENDELEY_FS,
-                    meta={"file": path.name, "trial_is_approximate": True},
-                )
-            )
-
-    if not recordings:
-        raise ValueError(
-            "Mendeley loader parsed no recordings. Run scripts/inspect_data.py "
-            "and adjust the filename patterns."
+            "adjust _parse_fors_path to the actual archive layout."
         )
     if max_subjects:
         keep = sorted({r.subject for r in recordings})[:max_subjects]
@@ -222,5 +157,4 @@ def load_mendeley_semg(
 
 LOADERS = {
     "fors_emg": load_fors_emg,
-    "mendeley_semg": load_mendeley_semg,
 }
