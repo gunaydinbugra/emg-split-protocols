@@ -6,10 +6,16 @@ results/*
 !results/fors_emg/
 results/fors_emg/*
 !results/fors_emg/*.csv
+!results/drop_onset_check/
+results/drop_onset_check/*
+!results/drop_onset_check/fors_emg/
+results/drop_onset_check/fors_emg/*
+!results/drop_onset_check/fors_emg/*.csv
 
 figures/*
 !figures/synthetic/
 !figures/fors_emg/
+!figures/fors_emg_drop_onset/
 
 __pycache__/
 *.py[cod]
