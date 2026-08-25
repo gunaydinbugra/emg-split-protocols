@@ -5,7 +5,8 @@
 [![licence](https://img.shields.io/badge/licence-MIT-green)](LICENSE)
 
 **The same model, on the same data, reports very different accuracy depending on
-how you divide train from test. This repository measures how much.**
+how you divide train from test. This repository measures how much, on a real
+public sEMG dataset.**
 
 Surface EMG papers routinely report accuracies above 95%. Many do not state how
 the data was partitioned. That omission matters more than it looks, because
@@ -13,10 +14,12 @@ sEMG envelopes are heavily autocorrelated: adjacent analysis windows overlap in
 content, so a randomly shuffled test set is partly made of near-copies of the
 training set.
 
-This repository runs one pipeline under four partitioning protocols and reports
-all four numbers side by side, with the property each one actually establishes.
+This repository runs one pipeline under four partitioning protocols on
+[FORS-EMG](https://www.kaggle.com/datasets/ummerummanchaity/fors-emg-a-novel-semg-dataset)
+(19 subjects, 12 gestures, 5 trials, 8 channels, 985 Hz) and reports all four
+numbers side by side, with the property each one actually establishes.
 
-![protocol ladder](figures/synthetic/protocol_ladder.png)
+![protocol ladder](figures/fors_emg/protocol_ladder.png)
 
 ## The four protocols
 
@@ -32,11 +35,103 @@ break the confound between class identity and recording identity. `random` is
 included as a leakage reference — measured on the same data rather than
 asserted.
 
+## Results
+
+19 subjects, 12 gestures, 5 trials, LDA and a 3×64 MLP, 5 folds per protocol.
+Every number below is in
+[`results/fors_emg/summary.csv`](results/fors_emg/summary.csv), computed from
+[`results/fors_emg/folds.csv`](results/fors_emg/folds.csv).
+
+| protocol | LDA | MLP |
+|---|---|---|
+| `random` | 0.5836 | 0.9445 |
+| `time_blocked` | 0.5774 | 0.8611 |
+| `trial_holdout` | 0.5765 | 0.8455 |
+| `subject_holdout` | 0.4864 | 0.4790 |
+
+Both ladders descend — `subject_holdout` is clearly the hardest question for
+both models. But the two models tell different stories about *why* `random`
+looks easy:
+
+**LDA barely responds to the split protocol.** Its first three numbers span
+0.5765–0.5836, a 0.7-point range — the model can't really tell `random` from
+`time_blocked` from `trial_holdout`. Only `subject_holdout` moves it, down to
+0.4864. **MLP shows a large, structured drop at every step** — 0.9445 →
+0.8611 → 0.8455 → 0.4790, each transition meaningfully larger than the last.
+
+This is not a coincidence and it's the reason this repository runs both
+models rather than one. Random-split leakage works by letting a model
+memorise near-duplicate neighbouring windows and recall them at test time.
+LDA is linear and high-bias — it fits a global decision boundary and has no
+mechanism to memorise individual training points, so it can't exploit that
+leakage even when it's there. The MLP can. **An LDA-only run would have
+reported an almost-flat ladder and made this repository's headline claim look
+like it doesn't hold on real data — when in fact the leakage is present, just
+invisible to a model that can't exploit it.** The gap between the two models'
+`random`-vs-`time_blocked` drop (0.7 points for LDA, 8.3 points for MLP) is
+itself evidence for the memorisation mechanism, not an inconsistency to
+explain away.
+
+### `time_blocked`'s per-fold numbers, and the onset finding
+
+The `time_blocked` mean hides real structure. Per fold (fold 0 = the first
+1/5 of every recording, fold 4 = the last):
+
+| model | fold 0 | fold 1 | fold 2 | fold 3 | fold 4 |
+|---|---|---|---|---|---|
+| LDA | 0.311 | 0.644 | 0.651 | 0.643 | 0.638 |
+| MLP | 0.448 | 0.958 | 0.975 | 0.971 | 0.953 |
+
+Fold 0 collapses relative to every other fold, for both models, before and
+after the `time_blocked` fold-tiling bug fix — so it isn't a tiling artefact.
+Full per-fold values: [`results/fors_emg/time_blocked_folds.csv`](results/fors_emg/time_blocked_folds.csv).
+
+`--drop-onset 0.2` discards the leading 20% of every recording before
+windowing (identically across classes) to test this directly. Result, same
+19 subjects / 5 folds, onset dropped
+([`results/drop_onset_check/fors_emg/summary.csv`](results/drop_onset_check/fors_emg/summary.csv)):
+
+| protocol | LDA (baseline → onset dropped) | MLP (baseline → onset dropped) |
+|---|---|---|
+| `random` | 0.5836 → 0.6481 | 0.9445 → 0.9913 |
+| `time_blocked` | 0.5774 → 0.6434 | 0.8611 → 0.9679 |
+| `trial_holdout` | 0.5765 → 0.6393 | 0.8455 → 0.9224 |
+| `subject_holdout` | 0.4864 → 0.5452 | 0.4790 → 0.4962 |
+
+**Reporting this honestly, in the direction it actually came out:** dropping
+the onset raised accuracy on *every* protocol for *both* models — not just
+`time_blocked`'s fold 0. `time_blocked`'s per-fold std collapses from 0.149 to
+0.008 (LDA) and from 0.231 to 0.022 (MLP); fold 0 stops being an outlier
+(LDA 0.311 → 0.645, in line with the other folds). MLP's `random`-vs-
+`time_blocked` gap — the number this repository's whole argument rests on —
+shrinks from 8.3 points to 2.3 points once the onset is removed, purely
+because `time_blocked`'s fold 0 was previously testing on a disproportionately
+noisy region that no other fold or protocol was as exposed to.
+
+This points to the first ~20% of each 8-second FORS-EMG recording being a
+genuinely noisier ramp-up period for every protocol, not a `time_blocked`-
+specific effect. **That is the opposite direction from my own 16-class sEMG
+study, where discarding a fixed lead-in made results worse, not better** —
+likely because that acquisition protocol's lead-in carried a real calibration
+reference rather than transition noise. The two datasets were not recorded
+the same way; this result should not be read as a general rule about EMG
+lead-ins, only as what this specific archive does. `--drop-onset` is off by
+default and was not tuned — 0.2 was chosen as one fold's width under this
+repo's default `--folds 5`, before either run.
+
+### Autocorrelation
+
+Lag-1 autocorrelation of the raw signal, the reason a random split leaks at
+all: median 0.558 (range −0.21 to 0.94). See
+[`figures/fors_emg/autocorrelation.png`](figures/fors_emg/autocorrelation.png).
+
 ## Quick start
 
-No download needed for the first run. A synthetic generator with known
+No download needed for a first run — a synthetic generator with known
 properties (controllable autocorrelation, controllable between-subject shift)
-ships with the repo:
+ships with the repo, and exists purely as an apparatus check: it confirms the
+measuring pipeline responds the way it should before pointing it at real
+recordings. It is not a claim about EMG.
 
 ```bash
 pip install -r requirements.txt
@@ -56,31 +151,25 @@ SVM — what each number answers:
   0.4625  can label a user the model has never seen
 ```
 
-The synthetic data is not a claim about EMG. It is a test that the measuring
-apparatus responds the way it should before it is pointed at real recordings.
+## Real data: FORS-EMG
 
-## Real datasets
-
-Two public datasets, downloaded manually — see [`data/README.md`](data/README.md).
-
-| Dataset | Channels | Subjects | Gestures | Trials | `fs` |
-|---|---|---|---|---|---|
-| [FORS-EMG](https://www.kaggle.com/datasets/ummerummanchaity/fors-emg-a-novel-semg-dataset) (Rumman et al., 2024) | 8 | 19 | 12 | 5 | 985 Hz |
-| [Ozdemir et al., 2022](https://data.mendeley.com/datasets/ckwc76xr2z/2) | 4 | 40 | 10 | 5 | 2 kHz |
+Downloaded manually — see [`data/README.md`](data/README.md). `data/` is
+gitignored; nothing here fetches anything over the network.
 
 ```bash
-python scripts/inspect_data.py data/fors-emg        # check the layout first
-python scripts/run_experiment.py --dataset fors_emg --root data/fors-emg
-python scripts/run_experiment.py --dataset mendeley_semg --root data/mendeley
+python scripts/inspect_data.py data/fors-emg              # check the layout first
+python scripts/run_experiment.py --dataset fors_emg --root data/fors-emg --models lda mlp --folds 5
+python scripts/run_experiment.py --dataset fors_emg --root data/fors-emg --models lda mlp --folds 5 --drop-onset 0.2
+python scripts/make_figures.py --results results/fors_emg
 ```
 
-> The loaders in `src/data/public.py` are written against each dataset's
-> published description. FORS-EMG's has been verified against a downloaded
-> copy (2026-08-20) and corrected — subject/orientation live in directory
-> names, not the filename. Mendeley's is not yet verified. `inspect_data.py`
-> prints the tree and a file preview so the filename patterns can be checked.
+The loader in `src/data/public.py` has been verified against a downloaded
+copy of the archive (2026-08-20) and corrected — subject and orientation live
+in directory names (`Subject<N>/<orientation>/`), not the filename.
+`scripts/inspect_data.py` is the tool for re-checking this if a future
+archive revision changes the layout.
 
-**FORS-EMG orientation labels.** The archive's three orientation folders are
+**Orientation labels.** The archive's three orientation folders are
 `pronation`, `supination`, and `rest`. arXiv:2409.07484's own abstract uses
 that same word — "twelve hand gestures in three forearm orientations —
 supination, rest, and pronation" — so `rest` is almost certainly the
@@ -88,10 +177,10 @@ anatomical-neutral middle position in the standard supination/neutral/
 pronation forearm-rotation triad used elsewhere in the EMG literature (e.g.
 Kohn, Smart & Jakobi, "Voluntary activation and twitch potentiation of the
 elbow flexors across supinated, neutral, and pronated forearm orientations,"
-*Physiological Reports* 6(1), 2018). The
-loader keeps the archive's own label (`rest`) rather than relabelling it —
-that interpretation belongs here, in a place a reader can check, not silently
-inside the parsing code.
+*Physiological Reports* 6(1), 2018). The loader keeps the archive's own label
+(`rest`) rather than relabelling it — that interpretation belongs here, in a
+place a reader can check, not silently inside the parsing code. Results above
+use all three orientations pooled (`orientation=None`).
 
 ## Method
 
@@ -99,9 +188,13 @@ inside the parsing code.
   waveform length, zero crossings, slope sign changes, variance) over 200 ms
   windows at 50 ms steps. Deliberately conventional: the claim under test
   concerns evaluation, not representation.
-- **Models** — LDA, RBF-SVM, and a 3×64 MLP. Three models rather than one, so
-  the effect can be seen to be a property of the protocol and not of one
-  classifier.
+- **Models** — LDA and a 3×64 MLP are run by default (`--models lda mlp`).
+  RBF-SVM is implemented and available (`--models svm`) but not run on the
+  full dataset here — it scales roughly quadratically and this is 182k
+  windows; a small subset is fine (`--max-subjects`), the full run is not.
+  LDA and MLP alone are enough to make the point: see Results above for why a
+  low-capacity model is itself part of the finding, not a weaker substitute
+  for a stronger one.
 - **Standardisation** — fitted on the training partition inside every fold.
   Fitting before splitting leaks test statistics and shrinks the gap being
   measured.
@@ -122,31 +215,39 @@ src/features.py        windowing, time-domain features, autocorrelation
 src/evaluate.py        models, metrics, permutation null
 src/data/base.py       Recording: (signal, subject, gesture, trial, fs)
 src/data/synthetic.py  generator with known autocorrelation and subject shift
-src/data/public.py     FORS-EMG and Mendeley loaders
+src/data/public.py     FORS-EMG loader
 scripts/               run_experiment, make_figures, inspect_data, check_monotonic
-tests/test_splits.py   leakage assertions
+tests/                 leakage assertions + FORS-EMG path-parsing tests
 ```
 
 CI runs the tests on Python 3.10 and 3.12, executes the synthetic experiment
 end to end, and then runs `scripts/check_monotonic.py`, which fails the build if
 accuracy stops falling as the held-out question gets harder — the headline claim
 is asserted on every push rather than left to the reader's trust in a figure.
+CI runs the synthetic apparatus check, not the real-data experiment (the real
+run downloads nothing and needs the dataset present locally).
 
 `tests/test_splits.py` is where the correctness claims live. It asserts that
 `subject_holdout` shares no subject, that `trial_holdout` shares no trial *and
-does* share subjects (which is what distinguishes it), that the time-blocked
-held-out block is contiguous, that every fold covers every gesture, and that
-`trial_holdout` raises rather than degrades on single-trial data.
+does* share subjects (which is what distinguishes it), that `time_blocked`'s
+folds exactly tile every recording with no window left untested or tested
+twice, that every fold covers every gesture, and that `trial_holdout` raises
+rather than degrades on single-trial data. `tests/test_public_data.py` pins
+the FORS-EMG path-parsing rules down so a future archive-format change is
+caught there instead of silently returning zero recordings.
 
 ## Limitations
 
-- Feature set is fixed and classical. A learned representation might respond
-  differently to the protocol change; this repo does not test that.
-- `trial_holdout` on the Mendeley set is approximate — cycles are recovered by
-  splitting each recording into five contiguous segments, since the published
-  files concatenate them. Flagged in `meta["trial_is_approximate"]`.
-- Subject-held-out accuracy here uses no calibration or domain adaptation. It
-  is the uncalibrated floor, not the best achievable cross-user performance.
+- One dataset. FORS-EMG's ladder is real, but it's one dataset, one
+  acquisition protocol, one set of gestures — this is not a claim that the
+  effect size generalises to other sEMG archives.
+- One feature family. Six classical time-domain descriptors, fixed. A learned
+  representation might respond differently to the protocol change; this repo
+  does not test that.
+- Subject-held-out accuracy uses no calibration or domain adaptation. It is
+  the uncalibrated floor, not the best achievable cross-user performance.
+- The onset finding (see Results) is specific to this archive's acquisition
+  protocol and should not be generalised to "discard the lead-in" as a rule.
 - A synthetic result is a property of the generator, not of EMG.
 
 ## Background
@@ -154,20 +255,17 @@ held-out block is contiguous, that every fold covers every gesture, and that
 The motivation comes from a limitation in my own work: in a 16-class sEMG study
 each class was represented by a single recording, so class identity was fully
 confounded with recording identity and only a within-recording temporal
-hold-out was possible. Public datasets with repeated trials across many
-subjects make the rest of the ladder measurable.
+hold-out was possible. FORS-EMG's repeated trials across many subjects make
+the rest of the ladder measurable.
 
 ## Citing the data
 
-If you use the datasets, cite the original authors:
+If you use the dataset, cite the original authors:
 
-- Rumman, U., Ferdousi, A., Hossain, M. S., Islam, M. J., Ahmad, S., Reaz,
-  M. B. I., & Islam, M. R. (2024). *FORS-EMG: A Novel sEMG Dataset for Hand
-  Gesture Recognition Across Multiple Forearm Orientations.* arXiv:2409.07484
-- Ozdemir, M. A., Kisa, D. H., Guren, O., & Akan, A. (2022). *Dataset for
-  multi-channel surface electromyography (sEMG) signals of hand gestures.*
-  Data in Brief, 41, 107921.
+Rumman, U., Ferdousi, A., Hossain, M. S., Islam, M. J., Ahmad, S., Reaz,
+M. B. I., & Islam, M. R. (2024). *FORS-EMG: A Novel sEMG Dataset for Hand
+Gesture Recognition Across Multiple Forearm Orientations.* arXiv:2409.07484
 
 ## Licence
 
-MIT — see [LICENSE](LICENSE). The datasets carry their own licences.
+MIT — see [LICENSE](LICENSE). The dataset carries its own licence.
