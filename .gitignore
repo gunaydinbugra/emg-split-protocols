@@ -2,9 +2,14 @@
 data/*
 !data/README.md
 
-results/
+results/*
+!results/fors_emg/
+results/fors_emg/*
+!results/fors_emg/*.csv
+
 figures/*
 !figures/synthetic/
+!figures/fors_emg/
 
 __pycache__/
 *.py[cod]
