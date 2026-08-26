@@ -4,22 +4,24 @@
 [![python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
 [![licence](https://img.shields.io/badge/licence-MIT-green)](LICENSE)
 
-**The same model, on the same data, reports very different accuracy depending on
-how you divide train from test. This repository measures how much, on a real
-public sEMG dataset.**
+**A model that looks like it has solved this dataset — 99.1% accuracy — drops
+to 49.6% the moment it is asked to label a subject it has never seen. This
+repository measures how much of a headline sEMG accuracy number survives once
+the confounds in a typical evaluation are removed one at a time.**
 
-Surface EMG papers routinely report accuracies above 95%. Many do not state how
-the data was partitioned. That omission matters more than it looks, because
-sEMG envelopes are heavily autocorrelated: adjacent analysis windows overlap in
-content, so a randomly shuffled test set is partly made of near-copies of the
-training set.
-
-This repository runs one pipeline under four partitioning protocols on
+Surface EMG papers routinely report accuracies above 95%. Most of that number
+answers a question a deployed system never gets asked — "can you recognise a
+window from a recording you have mostly already seen?" — rather than the one
+that matters for a new user. This repository runs one pipeline under four
+partitioning protocols on
 [FORS-EMG](https://www.kaggle.com/datasets/ummerummanchaity/fors-emg-a-novel-semg-dataset)
 (19 subjects, 12 gestures, 5 trials, 8 channels, 985 Hz) and reports all four
-numbers side by side, with the property each one actually establishes.
+numbers side by side, with the property each one actually establishes. The
+dominant effect turns out to be cross-subject generalisation, not the
+random-split leakage this project originally set out to measure — see
+Results below for both, in the order the data actually supports.
 
-![protocol ladder](figures/fors_emg/protocol_ladder.png)
+![protocol ladder, onset confound removed](figures/fors_emg_drop_onset/protocol_ladder.png)
 
 ## The four protocols
 
@@ -38,9 +40,43 @@ asserted.
 ## Results
 
 19 subjects, 12 gestures, 5 trials, LDA and a 3×64 MLP, 5 folds per protocol.
-Every number below is in
-[`results/fors_emg/summary.csv`](results/fors_emg/summary.csv), computed from
-[`results/fors_emg/folds.csv`](results/fors_emg/folds.csv).
+Two runs: the baseline, and the same experiment with `--drop-onset 0.2`,
+which removes a confound explained below. Every number in this section is in
+the committed CSVs —
+[`results/fors_emg/summary.csv`](results/fors_emg/summary.csv) and
+[`results/drop_onset_check/fors_emg/summary.csv`](results/drop_onset_check/fors_emg/summary.csv),
+computed from the corresponding `folds.csv`.
+
+### The headline: cross-subject generalisation collapses
+
+With the onset confound removed, MLP's ladder is:
+
+| protocol | MLP (onset dropped) |
+|---|---|
+| `random` | 0.9913 |
+| `time_blocked` | 0.9679 |
+| `trial_holdout` | 0.9224 |
+| `subject_holdout` | 0.4962 |
+
+A model that looks like it has essentially solved this dataset — 99.1% on
+windows drawn from recordings it has already mostly seen — drops to 49.6% the
+moment it has to label a subject it has never seen. Twelve gestures puts
+chance at ≈8.3%, so 0.496 is well above guessing, but it is nowhere near
+0.991: roughly half of what the headline number promised does not transfer to
+a new user. **This is the dominant effect in this dataset** — the 0.9913 →
+0.4962 drop is more than 20 times the size of the 0.9913 → 0.9679 gap between
+`random` and `time_blocked` that the random-split leakage story below is
+about. Only `subject_holdout` speaks to whether a system built this way would
+work on someone new; the other three protocols, however carefully split,
+structurally cannot answer that question, because none of them ever tests on
+a subject absent from training.
+
+### The secondary finding: random-split leakage, smaller than the raw baseline suggested
+
+![protocol ladder, baseline (onset included)](figures/fors_emg/protocol_ladder.png)
+
+Before the onset confound (below) was found and controlled for, the baseline
+run looked like this:
 
 | protocol | LDA | MLP |
 |---|---|---|
@@ -49,15 +85,16 @@ Every number below is in
 | `trial_holdout` | 0.5765 | 0.8455 |
 | `subject_holdout` | 0.4864 | 0.4790 |
 
-Both ladders descend — `subject_holdout` is clearly the hardest question for
-both models. But the two models tell different stories about *why* `random`
-looks easy:
+Both ladders still descend — `subject_holdout` is the hardest question for
+both models here too. But the two models tell different stories about *why*
+`random` looks easy, and this is where the leakage this project set out to
+measure actually shows up:
 
 **LDA barely responds to the split protocol.** Its first three numbers span
 0.5765–0.5836, a 0.7-point range — the model can't really tell `random` from
 `time_blocked` from `trial_holdout`. Only `subject_holdout` moves it, down to
 0.4864. **MLP shows a large, structured drop at every step** — 0.9445 →
-0.8611 → 0.8455 → 0.4790, each transition meaningfully larger than the last.
+0.8611 → 0.8455 → 0.4790.
 
 This is not a coincidence and it's the reason this repository runs both
 models rather than one. Random-split leakage works by letting a model
@@ -65,12 +102,18 @@ memorise near-duplicate neighbouring windows and recall them at test time.
 LDA is linear and high-bias — it fits a global decision boundary and has no
 mechanism to memorise individual training points, so it can't exploit that
 leakage even when it's there. The MLP can. **An LDA-only run would have
-reported an almost-flat ladder and made this repository's headline claim look
+reported an almost-flat ladder and made this repository's leakage claim look
 like it doesn't hold on real data — when in fact the leakage is present, just
 invisible to a model that can't exploit it.** The gap between the two models'
 `random`-vs-`time_blocked` drop (0.7 points for LDA, 8.3 points for MLP) is
-itself evidence for the memorisation mechanism, not an inconsistency to
-explain away.
+itself evidence for the memorisation mechanism.
+
+That 8.3-point MLP gap is the baseline number, though — measured before the
+onset confound below was controlled for. Once it is, the same gap shrinks to
+2.3 points (0.9913 → 0.9679, headline table above). The leakage this
+repository was built to measure is real, but on this dataset it is a small
+effect next to cross-subject collapse, and part of what first looked like
+leakage was actually the onset artefact below.
 
 ### `time_blocked`'s per-fold numbers, and the onset finding
 
@@ -103,10 +146,13 @@ the onset raised accuracy on *every* protocol for *both* models — not just
 `time_blocked`'s fold 0. `time_blocked`'s per-fold std collapses from 0.149 to
 0.008 (LDA) and from 0.231 to 0.022 (MLP); fold 0 stops being an outlier
 (LDA 0.311 → 0.645, in line with the other folds). MLP's `random`-vs-
-`time_blocked` gap — the number this repository's whole argument rests on —
-shrinks from 8.3 points to 2.3 points once the onset is removed, purely
+`time_blocked` gap — the leakage number the secondary finding above rests
+on — shrinks from 8.3 points to 2.3 points once the onset is removed, purely
 because `time_blocked`'s fold 0 was previously testing on a disproportionately
-noisy region that no other fold or protocol was as exposed to.
+noisy region that no other fold or protocol was as exposed to. Note that
+`subject_holdout` moves comparatively little (0.4790 → 0.4962 for MLP) — the
+headline cross-subject collapse is not an onset artefact; it persists almost
+unchanged whether or not the onset is included.
 
 This points to the first ~20% of each 8-second FORS-EMG recording being a
 genuinely noisier ramp-up period for every protocol, not a `time_blocked`-
@@ -154,6 +200,27 @@ reported as-is:
 Lag-1 autocorrelation of the raw signal, the reason a random split leaks at
 all: median 0.558 (range −0.21 to 0.94). See
 [`figures/fors_emg/autocorrelation.png`](figures/fors_emg/autocorrelation.png).
+
+**Where 0.558 sits — a hypothesis this repository does not test.** FORS-EMG is
+raw sEMG: the electrode signal itself, sampled directly. Some sEMG acquisition
+setups instead sample an already-rectified, low-pass-filtered envelope, with
+that processing done in analog hardware or firmware before the signal ever
+reaches software — a slowly-varying signal by construction, and lag-1
+autocorrelations above 0.99 are typical for that kind of front-end. If
+random-split leakage scales with autocorrelation the way it should (a random
+split leaks because adjacent windows are near-duplicates, and that's exactly
+what high autocorrelation means), then FORS-EMG's 0.558 likely sits toward the
+*low* end of the leakage-risk range for sEMG acquisition generally, and the
+2.3-point MLP leakage measured here is plausibly a **floor**, not a typical
+value — an envelope-sampled dataset could leak considerably more under a
+random split. This repository doesn't include an envelope-based dataset, so
+this is a hypothesis worth flagging for future work, not a claim this repo
+has evidence for.
+
+The negative tail — some channels down to −0.21 — is unexplained here. It
+could be electrode noise, a filtering artefact specific to certain channels,
+or an electrode-placement effect; I don't know which, and haven't
+investigated it. Stated plainly rather than guessed at.
 
 ## Quick start
 
@@ -252,12 +319,12 @@ scripts/               run_experiment, make_figures, inspect_data, check_monoton
 tests/                 leakage assertions + FORS-EMG path-parsing tests
 ```
 
-CI runs the tests on Python 3.10 and 3.12, executes the synthetic experiment
-end to end, and then runs `scripts/check_monotonic.py`, which fails the build if
-accuracy stops falling as the held-out question gets harder — the headline claim
-is asserted on every push rather than left to the reader's trust in a figure.
-CI runs the synthetic apparatus check, not the real-data experiment (the real
-run downloads nothing and needs the dataset present locally).
+CI runs the tests on Python 3.10 and 3.12, executes the synthetic apparatus
+check end to end — not the real-data experiment, which needs the dataset
+present locally and isn't downloaded by CI — and then runs
+`scripts/check_monotonic.py`, which fails the build if accuracy stops falling
+as the held-out question gets harder, so the ladder claim is asserted on
+every push rather than left to the reader's trust in a figure.
 
 `tests/test_splits.py` is where the correctness claims live. It asserts that
 `subject_holdout` shares no subject, that `trial_holdout` shares no trial *and
@@ -280,6 +347,9 @@ caught there instead of silently returning zero recordings.
   the uncalibrated floor, not the best achievable cross-user performance.
 - The onset finding (see Results) is specific to this archive's acquisition
   protocol and should not be generalised to "discard the lead-in" as a rule.
+- The envelope-vs-raw autocorrelation hypothesis (see Autocorrelation) is
+  untested here — no envelope-sampled dataset is included — and should not be
+  read as a result.
 - A synthetic result is a property of the generator, not of EMG.
 
 ## Background
